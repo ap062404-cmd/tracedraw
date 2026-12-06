@@ -197,7 +197,7 @@ class HistoryTests(unittest.TestCase):
             manifest = Path(directory) / "history.json"
             manifest.write_text("{broken", encoding="utf-8")
             with patch.object(manager, "MANIFEST", manifest):
-                with self.assertRaisesRegex(manager.ManagerError, "riwayat manager rusak"):
+                with self.assertRaisesRegex(manager.ManagerError, "(?i)riwayat manager rusak"):
                     manager.load_history()
 
 

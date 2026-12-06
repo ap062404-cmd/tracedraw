@@ -146,17 +146,54 @@ def install(deb: Path) -> None:
     if not stored.exists():
         shutil.copy2(deb, stored)
     run(["dpkg", "-i", str(stored)])
-    # Keep the list in installation order. Reinstalling an older saved version
-    # moves it to the end so rollback always selects the immediately prior version.
-    history["installs"] = [
-        item for item in history["installs"] if item.get("version") != version
+    # Commit the new state only after dpkg succeeds. If writing the manifest
+    # fails, compensate by restoring the previous managed DEB (or removing a
+    # first-time install) so the package and manager history do not diverge.
+    updated = json.loads(json.dumps(history))
+    updated["installs"] = [
+        item for item in updated["installs"] if item.get("version") != version
     ]
-    history["installs"].append({
+    updated["installs"].append({
         "version": version, "sha256": digest, "file": str(stored),
         "installed_at": datetime.now(timezone.utc).isoformat(),
     })
-    history["active_version"] = version
-    save_history(history)
+    updated["active_version"] = version
+    try:
+        save_history(updated)
+    except OSError as history_error:
+        try:
+            if current:
+                previous = next(
+                    (item for item in history["installs"]
+                     if item.get("version") == current), None
+                )
+                if not previous:
+                    raise ManagerError(
+                        "Versi sebelumnya tidak ditemukan dalam riwayat; "
+                        "pemulihan otomatis tidak aman."
+                    )
+                previous_deb = Path(previous.get("file", ""))
+                if (not previous_deb.is_file()
+                        or sha256(previous_deb) != previous.get("sha256")):
+                    raise ManagerError(
+                        "Paket versi sebelumnya hilang atau checksum tidak cocok."
+                    )
+                previous_version, _ = validate_deb(previous_deb)
+                if previous_version != current:
+                    raise ManagerError("Versi paket pemulihan tidak sesuai riwayat.")
+                run(["dpkg", "-i", str(previous_deb)])
+            else:
+                run(["dpkg", "-r", PACKAGE])
+        except (ManagerError, OSError) as recovery_error:
+            raise ManagerError(
+                f"Riwayat gagal disimpan ({history_error}). "
+                f"Pemulihan otomatis juga gagal: {recovery_error}. "
+                "Periksa status paket dan riwayat sebelum mencoba lagi."
+            ) from history_error
+        raise ManagerError(
+            f"Riwayat gagal disimpan ({history_error}); "
+            "paket sudah dipulihkan ke keadaan sebelum instalasi."
+        ) from history_error
     print(f"Berhasil memasang TraceDraw Imposition {version}.")
 
 def rollback() -> None:

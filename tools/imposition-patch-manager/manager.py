@@ -168,11 +168,13 @@ def adopt(deb: Path) -> None:
         )
     VERSIONS_DIR.mkdir(parents=True, exist_ok=True)
     stored = VERSIONS_DIR / f"{PACKAGE}_{version}_{ARCH}.deb"
+    copied = False
     if stored.exists():
         if sha256(stored) != digest:
             raise ManagerError("File baseline dengan versi sama sudah ada tetapi checksum berbeda.")
     else:
         shutil.copy2(deb, stored)
+        copied = True
         if sha256(stored) != digest:
             stored.unlink(missing_ok=True)
             raise ManagerError("Checksum salinan baseline tidak cocok; adopsi dibatalkan.")
@@ -189,7 +191,7 @@ def adopt(deb: Path) -> None:
     try:
         save_history(updated)
     except OSError as history_error:
-        if stored.exists() and sha256(stored) == digest:
+        if copied and stored.exists() and sha256(stored) == digest:
             stored.unlink()
         raise ManagerError(
             f"Riwayat gagal disimpan ({history_error}); instalasi tidak diubah."

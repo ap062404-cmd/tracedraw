@@ -324,7 +324,13 @@ jobs:
       - name: Package (Imposition DEB)
         if: matrix.target == 'x86_64-unknown-linux-gnu'
         run: |
-          bash packaging/linux/build-imposition-deb.sh "${{ steps.ver.outputs.version }}" "target/${{ matrix.target }}/release" dist
+          # Use a monotonically increasing numeric CI revision for the
+          # isolated Imposition package. Commit hashes are not ordered by
+          # Debian version comparison, so a newer commit can look like a
+          # downgrade to dpkg.
+          base=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          imposition_version="${base}-dev.${GITHUB_RUN_NUMBER}"
+          bash packaging/linux/build-imposition-deb.sh "$imposition_version" "target/${{ matrix.target }}/release" dist
 
       - name: Check Imposition Patch Manager
         if: matrix.target == 'x86_64-unknown-linux-gnu'

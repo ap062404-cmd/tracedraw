@@ -11,6 +11,12 @@ It does not patch or overwrite the official `tracedraw` package.
 
 ## Commands
 
+Adopt an already-installed version as the first managed baseline (the DEB
+must have exactly the same version as the installed package):
+```bash
+sudo python3 manager.py adopt ./tracedraw-imposition_VERSION_amd64.deb
+```
+
 Check installation:
 ```bash
 python3 manager.py status

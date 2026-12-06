@@ -79,6 +79,46 @@ class ValidateDebTests(unittest.TestCase):
             manager.validate_deb(not_deb)
 
 
+class InstallRecoveryTests(unittest.TestCase):
+    def test_first_install_is_removed_when_history_commit_fails(self):
+        with patch.object(manager, "run") as run_command:
+            manager.restore_after_history_failure(None, {
+                "package": manager.PACKAGE,
+                "installs": [],
+            })
+        run_command.assert_called_once_with(["dpkg", "-r", manager.PACKAGE])
+
+    def test_previous_managed_version_is_reinstalled(self):
+        with tempfile.TemporaryDirectory() as directory:
+            previous_deb = Path(directory) / "previous.deb"
+            previous_deb.write_bytes(b"previous package")
+            digest = hashlib.sha256(b"previous package").hexdigest()
+            history = {
+                "package": manager.PACKAGE,
+                "installs": [{
+                    "version": "1.0.0",
+                    "sha256": digest,
+                    "file": str(previous_deb),
+                }],
+            }
+            with patch.object(manager, "validate_deb", return_value=("1.0.0", digest)), \
+                 patch.object(manager, "run") as run_command:
+                manager.restore_after_history_failure("1.0.0", history)
+            run_command.assert_called_once_with(["dpkg", "-i", str(previous_deb)])
+
+    def test_refuses_recovery_when_previous_package_is_missing(self):
+        history = {
+            "package": manager.PACKAGE,
+            "installs": [{
+                "version": "1.0.0",
+                "sha256": "invalid",
+                "file": "/missing/previous.deb",
+            }],
+        }
+        with self.assertRaisesRegex(manager.ManagerError, "hilang atau checksum"):
+            manager.restore_after_history_failure("1.0.0", history)
+
+
 class HistoryTests(unittest.TestCase):
     def test_save_and_load_history(self):
         with tempfile.TemporaryDirectory() as directory:

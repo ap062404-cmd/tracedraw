@@ -223,8 +223,38 @@ def rollback() -> None:
     if version != previous["version"]:
         raise ManagerError("Versi paket tersimpan tidak sesuai riwayat.")
     run(["dpkg", "-i", str(package_file)])
-    history["active_version"] = version
-    save_history(history)
+    updated = json.loads(json.dumps(history))
+    updated["active_version"] = version
+    try:
+        save_history(updated)
+    except OSError as history_error:
+        try:
+            active_package = next(
+                (item for item in installs if item.get("version") == current), None
+            )
+            if not active_package:
+                raise ManagerError("Paket aktif tidak ditemukan dalam riwayat.")
+            active_deb = Path(active_package.get("file", ""))
+            if (not active_deb.is_file()
+                    or sha256(active_deb) != active_package.get("sha256")):
+                raise ManagerError(
+                    "Paket aktif hilang atau checksum tidak cocok; "
+                    "pemulihan otomatis tidak aman."
+                )
+            active_version, _ = validate_deb(active_deb)
+            if active_version != current:
+                raise ManagerError("Versi paket aktif tidak sesuai riwayat.")
+            run(["dpkg", "-i", str(active_deb)])
+        except (ManagerError, OSError) as recovery_error:
+            raise ManagerError(
+                f"Riwayat rollback gagal disimpan ({history_error}). "
+                f"Pemulihan ke versi aktif juga gagal: {recovery_error}. "
+                "Periksa status paket dan riwayat sebelum mencoba lagi."
+            ) from history_error
+        raise ManagerError(
+            f"Riwayat rollback gagal disimpan ({history_error}); "
+            "paket sudah dipulihkan ke versi sebelum rollback."
+        ) from history_error
     print(f"Rollback berhasil: {current} -> {version}.")
 
 def main() -> int:

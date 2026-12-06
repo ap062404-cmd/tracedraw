@@ -121,6 +121,32 @@ def status() -> None:
     print("Lokasi aplikasi  : /usr/lib/tracedraw-imposition/tracedraw")
     print("Konfigurasi      : ~/.config/tracedraw-imposition")
 
+def restore_after_history_failure(current: str | None, history: dict) -> None:
+    """Restore the pre-install package state after a manifest commit failure."""
+    if current:
+        previous = next(
+            (item for item in history["installs"]
+             if item.get("version") == current), None
+        )
+        if not previous:
+            raise ManagerError(
+                "Versi sebelumnya tidak ditemukan dalam riwayat; "
+                "pemulihan otomatis tidak aman."
+            )
+        previous_deb = Path(previous.get("file", ""))
+        if (not previous_deb.is_file()
+                or sha256(previous_deb) != previous.get("sha256")):
+            raise ManagerError(
+                "Paket versi sebelumnya hilang atau checksum tidak cocok."
+            )
+        previous_version, _ = validate_deb(previous_deb)
+        if previous_version != current:
+            raise ManagerError("Versi paket pemulihan tidak sesuai riwayat.")
+        run(["dpkg", "-i", str(previous_deb)])
+    else:
+        run(["dpkg", "-r", PACKAGE])
+
+
 def install(deb: Path) -> None:
     require_root()
     deb = deb.resolve()
@@ -162,28 +188,7 @@ def install(deb: Path) -> None:
         save_history(updated)
     except OSError as history_error:
         try:
-            if current:
-                previous = next(
-                    (item for item in history["installs"]
-                     if item.get("version") == current), None
-                )
-                if not previous:
-                    raise ManagerError(
-                        "Versi sebelumnya tidak ditemukan dalam riwayat; "
-                        "pemulihan otomatis tidak aman."
-                    )
-                previous_deb = Path(previous.get("file", ""))
-                if (not previous_deb.is_file()
-                        or sha256(previous_deb) != previous.get("sha256")):
-                    raise ManagerError(
-                        "Paket versi sebelumnya hilang atau checksum tidak cocok."
-                    )
-                previous_version, _ = validate_deb(previous_deb)
-                if previous_version != current:
-                    raise ManagerError("Versi paket pemulihan tidak sesuai riwayat.")
-                run(["dpkg", "-i", str(previous_deb)])
-            else:
-                run(["dpkg", "-r", PACKAGE])
+            restore_after_history_failure(current, history)
         except (ManagerError, OSError) as recovery_error:
             raise ManagerError(
                 f"Riwayat gagal disimpan ({history_error}). "

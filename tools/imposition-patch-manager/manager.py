@@ -147,6 +147,56 @@ def restore_after_history_failure(current: str | None, history: dict) -> None:
         run(["dpkg", "-r", PACKAGE])
 
 
+def adopt(deb: Path) -> None:
+    """Register an already-installed, byte-identical package as the managed baseline."""
+    require_root()
+    deb = deb.resolve()
+    current = installed_version()
+    if not current:
+        raise ManagerError("TraceDraw Imposition belum terpasang; tidak ada instalasi untuk diadopsi.")
+    version, digest = validate_deb(deb)
+    if version != current:
+        raise ManagerError(
+            f"Versi DEB {version} tidak sama dengan versi terpasang {current}; "
+            "adopsi dibatalkan tanpa mengubah instalasi."
+        )
+    history = load_history()
+    if history["installs"] or history.get("active_version"):
+        raise ManagerError(
+            "Riwayat manager sudah berisi data. Adopsi hanya tersedia untuk instalasi "
+            "yang belum dikelola."
+        )
+    VERSIONS_DIR.mkdir(parents=True, exist_ok=True)
+    stored = VERSIONS_DIR / f"{PACKAGE}_{version}_{ARCH}.deb"
+    if stored.exists():
+        if sha256(stored) != digest:
+            raise ManagerError("File baseline dengan versi sama sudah ada tetapi checksum berbeda.")
+    else:
+        shutil.copy2(deb, stored)
+        if sha256(stored) != digest:
+            stored.unlink(missing_ok=True)
+            raise ManagerError("Checksum salinan baseline tidak cocok; adopsi dibatalkan.")
+    updated = {
+        "package": PACKAGE,
+        "active_version": version,
+        "installs": [{
+            "version": version,
+            "sha256": digest,
+            "file": str(stored),
+            "installed_at": datetime.now(timezone.utc).isoformat(),
+        }],
+    }
+    try:
+        save_history(updated)
+    except OSError as history_error:
+        if stored.exists() and sha256(stored) == digest:
+            stored.unlink()
+        raise ManagerError(
+            f"Riwayat gagal disimpan ({history_error}); instalasi tidak diubah."
+        ) from history_error
+    print(f"Berhasil mengadopsi TraceDraw Imposition {version} sebagai baseline.")
+
+
 def install(deb: Path) -> None:
     require_root()
     deb = deb.resolve()
@@ -261,12 +311,15 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Patch Manager ringan untuk TraceDraw Imposition.")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("status", help="Periksa status instalasi.")
+    adopt_parser = sub.add_parser("adopt", help="Adopsi instalasi yang sudah ada sebagai baseline.")
+    adopt_parser.add_argument("deb", type=Path, help="DEB yang versinya sama dengan paket terpasang")
     install_parser = sub.add_parser("install", help="Validasi lalu pasang file DEB.")
     install_parser.add_argument("deb", type=Path, help="Lokasi file .deb")
     sub.add_parser("rollback", help="Kembali ke versi sebelumnya yang dikelola manager.")
     args = parser.parse_args()
     try:
         if args.command == "status": status()
+        elif args.command == "adopt": adopt(args.deb)
         elif args.command == "install": install(args.deb)
         elif args.command == "rollback": rollback()
         return 0

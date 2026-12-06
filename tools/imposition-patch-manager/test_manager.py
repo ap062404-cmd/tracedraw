@@ -79,6 +79,53 @@ class ValidateDebTests(unittest.TestCase):
             manager.validate_deb(not_deb)
 
 
+class AdoptTests(unittest.TestCase):
+    def test_adopts_matching_installed_deb_as_baseline(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            deb = root / "current.deb"
+            deb.write_bytes(b"matching package")
+            digest = hashlib.sha256(b"matching package").hexdigest()
+            history = {"package": manager.PACKAGE, "installs": []}
+            with patch.object(manager, "require_root"), \\
+                 patch.object(manager, "installed_version", return_value="1.2.3"), \\
+                 patch.object(manager, "validate_deb", return_value=("1.2.3", digest)), \\
+                 patch.object(manager, "load_history", return_value=history), \\
+                 patch.object(manager, "VERSIONS_DIR", root / "managed-packages"), \\
+                 patch.object(manager, "save_history") as save:
+                manager.adopt(deb)
+            stored = root / "managed-packages" / f"{manager.PACKAGE}_1.2.3_{manager.ARCH}.deb"
+            self.assertEqual(stored.read_bytes(), b"matching package")
+            saved = save.call_args.args[0]
+            self.assertEqual(saved["active_version"], "1.2.3")
+            self.assertEqual(saved["installs"][0]["sha256"], digest)
+            self.assertEqual(saved["installs"][0]["file"], str(stored))
+
+    def test_refuses_adoption_when_deb_version_differs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            deb = Path(directory) / "different.deb"
+            deb.write_bytes(b"different package")
+            with patch.object(manager, "require_root"), \\
+                 patch.object(manager, "installed_version", return_value="1.2.3"), \\
+                 patch.object(manager, "validate_deb", return_value=("0.9.0", "digest")), \\
+                 patch.object(manager, "load_history", return_value={"package": manager.PACKAGE, "installs": []}):
+                with self.assertRaisesRegex(manager.ManagerError, "tidak sama"):
+                    manager.adopt(deb)
+
+    def test_refuses_adoption_when_history_is_not_empty(self):
+        with tempfile.TemporaryDirectory() as directory:
+            deb = Path(directory) / "current.deb"
+            deb.write_bytes(b"matching package")
+            digest = hashlib.sha256(b"matching package").hexdigest()
+            history = {"package": manager.PACKAGE, "installs": [{"version": "1.0.0"}]}
+            with patch.object(manager, "require_root"), \\
+                 patch.object(manager, "installed_version", return_value="1.2.3"), \\
+                 patch.object(manager, "validate_deb", return_value=("1.2.3", digest)), \\
+                 patch.object(manager, "load_history", return_value=history):
+                with self.assertRaisesRegex(manager.ManagerError, "Riwayat manager sudah berisi"):
+                    manager.adopt(deb)
+
+
 class InstallRecoveryTests(unittest.TestCase):
     def test_first_install_is_removed_when_history_commit_fails(self):
         with patch.object(manager, "run") as run_command:

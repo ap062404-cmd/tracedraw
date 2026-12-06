@@ -38,6 +38,10 @@ jobs:
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
+            - name: Test Imposition Patch Manager
+        run: |
+          python3 -m py_compile tools/imposition-patch-manager/manager.py tools/imposition-patch-manager/test_manager.py
+          python3 -m unittest discover -s tools/imposition-patch-manager -p 'test_*.py' -v
       - run: cargo test --workspace --exclude tracedraw
       - run: cargo clippy --workspace --exclude tracedraw -- -D warnings
 

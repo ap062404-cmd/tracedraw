@@ -119,6 +119,64 @@ class InstallRecoveryTests(unittest.TestCase):
             manager.restore_after_history_failure("1.0.0", history)
 
 
+class RollbackRecoveryTests(unittest.TestCase):
+    def test_active_version_is_restored_when_rollback_history_commit_fails(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            previous_deb = root / "previous.deb"
+            active_deb = root / "active.deb"
+            previous_deb.write_bytes(b"previous package")
+            active_deb.write_bytes(b"active package")
+            previous_hash = hashlib.sha256(b"previous package").hexdigest()
+            active_hash = hashlib.sha256(b"active package").hexdigest()
+            history = {
+                "package": manager.PACKAGE,
+                "active_version": "2.0.0",
+                "installs": [
+                    {"version": "1.0.0", "sha256": previous_hash, "file": str(previous_deb)},
+                    {"version": "2.0.0", "sha256": active_hash, "file": str(active_deb)},
+                ],
+            }
+            with patch.object(manager, "require_root"), \
+                 patch.object(manager, "installed_version", return_value="2.0.0"), \
+                 patch.object(manager, "load_history", return_value=history), \
+                 patch.object(manager, "validate_deb", side_effect=[("1.0.0", previous_hash), ("2.0.0", active_hash)]), \
+                 patch.object(manager, "run") as run_command, \
+                 patch.object(manager, "save_history", side_effect=OSError("disk full")):
+                with self.assertRaisesRegex(manager.ManagerError, "paket sudah dipulihkan"):
+                    manager.rollback()
+            self.assertEqual(run_command.call_args_list, [
+                unittest.mock.call(["dpkg", "-i", str(previous_deb)]),
+                unittest.mock.call(["dpkg", "-i", str(active_deb)]),
+            ])
+
+    def test_reports_both_errors_when_active_version_cannot_be_restored(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            previous_deb = root / "previous.deb"
+            active_deb = root / "active.deb"
+            previous_deb.write_bytes(b"previous package")
+            active_deb.write_bytes(b"active package")
+            previous_hash = hashlib.sha256(b"previous package").hexdigest()
+            active_hash = hashlib.sha256(b"active package").hexdigest()
+            history = {
+                "package": manager.PACKAGE,
+                "active_version": "2.0.0",
+                "installs": [
+                    {"version": "1.0.0", "sha256": previous_hash, "file": str(previous_deb)},
+                    {"version": "2.0.0", "sha256": active_hash, "file": str(active_deb)},
+                ],
+            }
+            with patch.object(manager, "require_root"), \
+                 patch.object(manager, "installed_version", return_value="2.0.0"), \
+                 patch.object(manager, "load_history", return_value=history), \
+                 patch.object(manager, "validate_deb", side_effect=[("1.0.0", previous_hash), ("2.0.0", active_hash)]), \
+                 patch.object(manager, "run", side_effect=[None, manager.ManagerError("dpkg gagal")]), \
+                 patch.object(manager, "save_history", side_effect=OSError("disk full")):
+                with self.assertRaisesRegex(manager.ManagerError, "Pemulihan ke versi aktif juga gagal"):
+                    manager.rollback()
+
+
 class HistoryTests(unittest.TestCase):
     def test_save_and_load_history(self):
         with tempfile.TemporaryDirectory() as directory:

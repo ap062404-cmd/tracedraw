@@ -324,12 +324,11 @@ jobs:
       - name: Package (Imposition DEB)
         if: matrix.target == 'x86_64-unknown-linux-gnu'
         run: |
-          # Use a monotonically increasing numeric CI revision for the
-          # isolated Imposition package. Commit hashes are not ordered by
-          # Debian version comparison, so a newer commit can look like a
-          # downgrade to dpkg.
+          # Append the CI revision to the currently deployed baseline token.
+          # This keeps the Debian version strictly newer than the installed
+          # 0.45.2-dev.de1c786 baseline; a bare numeric suffix sorts lower.
           base=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
-          imposition_version="${base}-dev.${GITHUB_RUN_NUMBER}"
+          imposition_version="${base}-dev.de1c786.${GITHUB_RUN_NUMBER}"
           bash packaging/linux/build-imposition-deb.sh "$imposition_version" "target/${{ matrix.target }}/release" dist
 
       - name: Check Imposition Patch Manager
@@ -337,6 +336,10 @@ jobs:
         run: |
           python3 -m py_compile tools/imposition-patch-manager/manager.py
           python3 tools/imposition-patch-manager/manager.py --help >/dev/null
+          package=$(find dist -maxdepth 1 -name 'tracedraw-imposition_*_amd64.deb' -print -quit)
+          test -n "$package"
+          version=$(dpkg-deb -f "$package" Version)
+          dpkg --compare-versions "$version" gt "0.45.2-dev.de1c786"
 
       - uses: actions/upload-artifact@v4
         with:
